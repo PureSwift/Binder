@@ -45,11 +45,23 @@ public struct Parcel: Equatable, Hashable, Sendable {
     /// send time; see ``append(buffer:)``.
     internal private(set) var scatterGatherBuffers: [(offset: Int, payload: [UInt8])]
 
+    /// The binder objects this parcel carries, keyed by the offset of their
+    /// `flat_binder_object`.
+    ///
+    /// The bytes alone cannot say which object a binder is: a local object has
+    /// no driver id until a connection registers it, and a handle is only
+    /// meaningful together with the connection that owns its reference. So the
+    /// objects themselves travel alongside the bytes, which is also what lets a
+    /// parcel handed straight to an object in this process give back the same
+    /// instance it was written with. See ``appendStrongBinder(_:)``.
+    internal var binders: BinderTable
+
     /// An empty parcel.
     public init() {
         self.bytes = []
         self.objectOffsets = []
         self.scatterGatherBuffers = []
+        self.binders = BinderTable()
     }
 
     /// A parcel wrapping bytes already received from the driver.
@@ -57,12 +69,14 @@ public struct Parcel: Equatable, Hashable, Sendable {
         self.bytes = bytes
         self.objectOffsets = []
         self.scatterGatherBuffers = []
+        self.binders = BinderTable()
     }
 
     internal init(bytes: [UInt8], objectOffsets: [Int]) {
         self.bytes = bytes
         self.objectOffsets = objectOffsets
         self.scatterGatherBuffers = []
+        self.binders = BinderTable()
     }
 
     internal init(
@@ -73,6 +87,7 @@ public struct Parcel: Equatable, Hashable, Sendable {
         self.bytes = bytes
         self.objectOffsets = objectOffsets
         self.scatterGatherBuffers = scatterGatherBuffers
+        self.binders = BinderTable()
     }
 }
 
@@ -80,7 +95,8 @@ public struct Parcel: Equatable, Hashable, Sendable {
 
 // Synthesised conformances would ignore the scatter-gather payloads, since the
 // tuple array is not itself Equatable; these fold them in so two parcels that
-// differ only in out-of-line data are not treated as equal.
+// differ only in out-of-line data are not treated as equal. Binder objects
+// compare by identity, for the same reason.
 public extension Parcel {
 
     static func == (lhs: Parcel, rhs: Parcel) -> Bool {
@@ -90,6 +106,7 @@ public extension Parcel {
             && zip(lhs.scatterGatherBuffers, rhs.scatterGatherBuffers).allSatisfy {
                 $0.offset == $1.offset && $0.payload == $1.payload
             }
+            && lhs.binders == rhs.binders
     }
 
     func hash(into hasher: inout Hasher) {
@@ -99,6 +116,7 @@ public extension Parcel {
             hasher.combine(buffer.offset)
             hasher.combine(buffer.payload)
         }
+        hasher.combine(binders)
     }
 }
 
@@ -217,6 +235,19 @@ public extension Parcel {
         scatterGatherBuffers.append((offset: offset, payload: payload))
     }
 
+    /// Replace a value already written, in place.
+    ///
+    /// For filling in an object whose final form is known only when a
+    /// connection sends the parcel. The offset must name a value of the same
+    /// size written earlier, so the layout around it does not move.
+    internal mutating func overwrite<T>(bitPattern value: T, at offset: Int) {
+        let size = MemoryLayout<T>.size
+        precondition(offset >= 0 && offset + size <= bytes.count, "overwrite out of bounds")
+        withUnsafeBytes(of: value) { source in
+            bytes.replaceSubrange(offset ..< offset + size, with: source)
+        }
+    }
+
     /// Zero-fill up to the next 4-byte boundary.
     private mutating func pad() {
         let padded = Parcel.paddedSize(bytes.count)
@@ -264,6 +295,15 @@ public enum ParcelError: Error, Equatable, Hashable, Sendable {
 
     /// An exception reported in an Android framework reply.
     case remoteException(code: Int32, message: String?, serviceCode: Int32?)
+
+    /// A binder object is in the bytes but not attached to the parcel.
+    ///
+    /// The parcel came from somewhere that hands out raw objects and leaves
+    /// their references to the caller — the low-level
+    /// ``BinderConnection/transact(with:code:request:flags:)`` — so there is no
+    /// owned reference to return. Read it with ``Parcel/Reader/readObject()``
+    /// instead, or receive the parcel through an ``IBinder``.
+    case unresolvedBinder
 }
 
 // MARK: - Reading
@@ -279,11 +319,15 @@ public extension Parcel {
 
         internal let bytes: [UInt8]
 
+        /// The binder objects attached to the parcel being read.
+        internal let binders: BinderTable
+
         /// The offset of the next byte to be read.
         public private(set) var offset: Int
 
-        internal init(bytes: [UInt8]) {
+        internal init(bytes: [UInt8], binders: BinderTable = BinderTable()) {
             self.bytes = bytes
+            self.binders = binders
             self.offset = 0
         }
 
@@ -302,7 +346,7 @@ public extension Parcel {
 
     /// A cursor positioned at the start of this parcel.
     func reader() -> Reader {
-        Reader(bytes: bytes)
+        Reader(bytes: bytes, binders: binders)
     }
 }
 
