@@ -63,4 +63,10 @@ public enum BinderError: Error, Equatable, Hashable, Sendable {
     /// A protocol-level outcome rather than a transport failure: the
     /// transaction itself succeeded.
     case remoteException(Int32)
+
+    /// A binder object in the parcel belongs to a different connection.
+    ///
+    /// Handles are issued per connection, so sending one over another would
+    /// name whatever that connection's same number happens to address.
+    case foreignObject
 }
