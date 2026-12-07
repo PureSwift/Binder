@@ -178,62 +178,58 @@ internal extension BinderConnection {
 
     /// Carry out a decided action.
     func perform(_ action: IncomingAction) throws(BinderError) {
-        switch action {
-        case .ignore:
-            return
-
-        case .free(let pointer):
-            var commands = CommandStream()
-            commands.append(.freeBuffer, payload: pointer)
-            try send(commands)
-
-        case .acknowledge(let command, let cookie):
-            var commands = CommandStream()
-            commands.append(command, payload: cookie)
-            try send(commands)
-
-        case .deathAcknowledged(let cookie):
-            var commands = CommandStream()
-            commands.append(.deadBinderDone, payload: cookie)
-            try send(commands)
-
-        case .reply(let parcel, let data):
-            try sendReply(parcel, to: data)
-        }
+        let staging = StagingArea()
+        try send(try commands(for: action, staging: staging))
     }
 
-    /// Send `BC_REPLY` and release the request's buffer.
+    /// The commands that carry out a decided action.
     ///
-    /// The reply's bytes and offsets are staged in memory this call owns, for
-    /// the same reason an outgoing transaction stages its request: the driver
+    /// Separate from sending so that a thread waiting for its own reply can
+    /// queue them behind the commands it already has pending instead of
+    /// talking to the driver mid-exchange. A reply's bytes are staged in
+    /// `staging`, which must outlive the ioctl that sends them: the driver
     /// reads them through pointers rather than copying at the time the command
     /// is queued.
-    private func sendReply(
-        _ parcel: Parcel,
-        to request: binder_transaction_data
-    ) throws(BinderError) {
-        let staged = UnsafeMutableBufferPointer<UInt8>
-            .allocate(capacity: Swift.max(parcel.bytes.count, 1))
-        defer { staged.deallocate() }
-        _ = staged.initialize(fromContentsOf: parcel.bytes)
+    func commands(
+        for action: IncomingAction,
+        staging: StagingArea
+    ) throws(BinderError) -> CommandStream {
+        var commands = CommandStream()
+        switch action {
+        case .ignore:
+            break
 
-        let offsets = UnsafeMutableBufferPointer<binder_size_t>
-            .allocate(capacity: Swift.max(parcel.objectOffsets.count, 1))
-        defer { offsets.deallocate() }
-        _ = offsets.initialize(
-            fromContentsOf: parcel.objectOffsets.map { binder_size_t($0) }
-        )
+        case .free(let pointer):
+            commands.append(.freeBuffer, payload: pointer)
+
+        case .acknowledge(let command, let cookie):
+            commands.append(command, payload: cookie)
+
+        case .deathAcknowledged(let cookie):
+            commands.append(.deadBinderDone, payload: cookie)
+
+        case .reply(let parcel, let data):
+            commands = try replyCommands(parcel, to: data, staging: staging)
+        }
+        return commands
+    }
+
+    /// `BC_REPLY`, and the release of the request's buffer.
+    private func replyCommands(
+        _ reply: Parcel,
+        to request: binder_transaction_data,
+        staging: StagingArea
+    ) throws(BinderError) -> CommandStream {
+        // Objects the reply carries are registered with or translated for
+        // this connection before their bytes are staged.
+        let parcel = try flatten(reply)
+        let staged = staging.copy(parcel.bytes)
+        let offsets = staging.copy(parcel.objectOffsets.map { binder_size_t($0) })
 
         // Out-of-line buffers in a reply are staged and fixed up exactly as in
         // an outgoing transaction; they must outlive the ioctl.
-        var stagedBuffers: [UnsafeMutableBufferPointer<UInt8>] = []
-        defer { stagedBuffers.forEach { $0.deallocate() } }
         for buffer in parcel.scatterGatherBuffers {
-            let payload = UnsafeMutableBufferPointer<UInt8>
-                .allocate(capacity: Swift.max(buffer.payload.count, 1))
-            _ = payload.initialize(fromContentsOf: buffer.payload)
-            stagedBuffers.append(payload)
-
+            let payload = staging.copy(buffer.payload)
             let address = binder_uintptr_t(UInt(bitPattern: payload.baseAddress))
             withUnsafeBytes(of: address) { source in
                 for index in 0 ..< source.count {
@@ -268,17 +264,53 @@ internal extension BinderConnection {
         // The request's buffer goes back in the same stream, after the reply
         // has been queued from it.
         commands.append(.freeBuffer, payload: request.data.ptr.buffer)
-        try send(commands)
+        return commands
     }
 
-    /// Hand commands to the driver without waiting for anything in particular.
+    /// Hand commands to the driver without reading anything back.
+    ///
+    /// Write-only, as libbinder's `flushCommands` is. Asking to read as well
+    /// would make the driver block until this thread had work and then hand
+    /// that work back here, where it would be dropped: on a serving thread, the
+    /// next incoming transaction; on a thread mid-call, its own reply. Anything
+    /// these commands produce for this thread — the `BR_TRANSACTION_COMPLETE`
+    /// after a reply — stays queued for the next read.
     func send(_ commands: CommandStream) throws(BinderError) {
         var pending = commands
-        let readBuffer = UnsafeMutableBufferPointer<UInt8>.allocate(capacity: 256)
-        defer { readBuffer.deallocate() }
-        readBuffer.initialize(repeating: 0)
+        let noRead = UnsafeMutableBufferPointer<UInt8>(start: nil, count: 0)
+        while !pending.isEmpty {
+            let before = pending.count
+            _ = try talkWithDriver(&pending, into: noRead)
+            guard pending.count < before else {
+                // The driver took nothing and reported no error. Retrying would
+                // spin; there is nothing better to do than report it.
+                throw BinderError.failedTransaction
+            }
+        }
+    }
+}
 
-        _ = try talkWithDriver(&pending, into: readBuffer)
+/// Memory the driver reads through pointers, kept alive until the ioctl that
+/// names it has run.
+///
+/// A class so that it can be handed to code that queues commands and released
+/// only when the exchange that sends them is over.
+internal final class StagingArea {
+
+    private var allocations: [UnsafeMutableRawBufferPointer] = []
+
+    init() { }
+
+    deinit {
+        allocations.forEach { $0.deallocate() }
+    }
+
+    /// Copy values into memory that stays put until this area is released.
+    func copy<T>(_ values: [T]) -> UnsafeMutableBufferPointer<T> {
+        let buffer = UnsafeMutableBufferPointer<T>.allocate(capacity: Swift.max(values.count, 1))
+        _ = buffer.initialize(fromContentsOf: values)
+        allocations.append(UnsafeMutableRawBufferPointer(buffer))
+        return buffer
     }
 }
 
