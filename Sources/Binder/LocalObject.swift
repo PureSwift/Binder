@@ -60,9 +60,23 @@ public final class LocalObject: Sendable {
 
     internal let handler: Handler
 
-    internal init(id: UInt64, interfaceDescriptor: String, handler: @escaping Handler) {
+    /// The interface implementation this object hosts, when it was made from
+    /// one with ``BinderConnection/makeLocalObject(for:)``.
+    ///
+    /// Kept so that the object can be recognised when it comes back — sent to
+    /// another process and returned, it arrives as this object's id, and the
+    /// reader is given the implementation rather than a stranger.
+    public let binder: (any IBinder)?
+
+    internal init(
+        id: UInt64,
+        interfaceDescriptor: String,
+        binder: (any IBinder)? = nil,
+        handler: @escaping Handler
+    ) {
         self.id = id
         self.interfaceDescriptor = interfaceDescriptor
+        self.binder = binder
         self.handler = handler
     }
 }
@@ -81,6 +95,9 @@ internal final class LocalObjectRegistry: Sendable {
 
     private struct State {
         var objects: [UInt64: LocalObject] = [:]
+        /// Objects made from an ``IBinder``, by that binder's identity, so
+        /// sending the same implementation twice reuses one node.
+        var hosted: [ObjectIdentifier: LocalObject] = [:]
         /// Ids start at one; the driver treats zero as a null binder.
         var nextID: UInt64 = 1
     }
@@ -99,12 +116,43 @@ internal final class LocalObjectRegistry: Sendable {
         }
     }
 
+    /// The object hosting `binder`, registering one with `handler` the first
+    /// time it is asked for.
+    func register(
+        binder: any IBinder,
+        interfaceDescriptor: String,
+        handler: @escaping LocalObject.Handler
+    ) -> LocalObject {
+        state.withLock { state in
+            let key = ObjectIdentifier(binder)
+            if let existing = state.hosted[key] {
+                return existing
+            }
+            let id = state.nextID
+            state.nextID += 1
+            let object = LocalObject(
+                id: id,
+                interfaceDescriptor: interfaceDescriptor,
+                binder: binder,
+                handler: handler
+            )
+            state.objects[id] = object
+            state.hosted[key] = object
+            return object
+        }
+    }
+
     func object(for id: UInt64) -> LocalObject? {
         state.withLock { $0.objects[id] }
     }
 
     func remove(_ object: LocalObject) {
-        state.withLock { _ = $0.objects.removeValue(forKey: object.id) }
+        state.withLock { state in
+            state.objects.removeValue(forKey: object.id)
+            if let binder = object.binder, state.hosted[ObjectIdentifier(binder)] === object {
+                state.hosted.removeValue(forKey: ObjectIdentifier(binder))
+            }
+        }
     }
 
     var count: Int {
