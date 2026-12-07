@@ -3,6 +3,8 @@
 //  Binder
 //
 
+import Synchronization
+
 /// An owned strong reference to a remote object.
 ///
 /// A ``RemoteObject`` is just a handle — a number the driver assigned, valid
@@ -37,6 +39,14 @@ public final class RemoteProxy {
     public let object: RemoteObject
 
     internal let connection: BinderConnection
+
+    /// The stability level the object arrived with, as a raw
+    /// ``BinderStability``; zero until one is read.
+    ///
+    /// The receiver of a binder rejects it if it is written with a different
+    /// level than the one it already holds for the same object, so forwarding a
+    /// proxy has to repeat the level it came with.
+    private let stabilityLevel = Atomic<Int16>(BinderStability.undeclared.rawValue)
 
     /// Adopt a strong reference that has already been taken.
     internal init(adopting object: RemoteObject, connection: BinderConnection) {
@@ -93,6 +103,19 @@ public extension RemoteProxy {
         )
     }
 
+    /// The level this proxy is written with when it is sent on.
+    ///
+    /// The level it arrived with, or ``BinderStability/local`` if none was
+    /// recorded — which is what libbinder marks an unmarked binder with when it
+    /// flattens one.
+    var stability: BinderStability {
+        let raw = stabilityLevel.load(ordering: .relaxed)
+        guard let level = BinderStability(rawValue: raw), level != .undeclared else {
+            return .local
+        }
+        return level
+    }
+
     /// A weak reference to the same object.
     ///
     /// Holds its own weak count, independent of this strong one, so it outlives
@@ -121,5 +144,43 @@ public extension BinderConnection {
     func retain(_ object: RemoteObject) throws(BinderError) -> RemoteProxy {
         try acquire(object)
         return RemoteProxy(adopting: object, connection: self)
+    }
+}
+
+internal extension RemoteProxy {
+
+    /// Note the level this object was received with, the first time it is
+    /// seen. Later levels are ignored, as libbinder ignores a level it would
+    /// refuse rather than adopting it.
+    func recordStability(_ level: BinderStability) {
+        guard level != .undeclared else { return }
+        _ = stabilityLevel.compareExchange(
+            expected: BinderStability.undeclared.rawValue,
+            desired: level.rawValue,
+            ordering: .relaxed
+        )
+    }
+}
+
+// MARK: - IBinder
+
+/// A remote object is an ``IBinder``: generated proxies call it, and it can be
+/// written into a parcel with ``Parcel/appendStrongBinder(_:)``.
+///
+/// Calls through this conformance manage binder objects on both sides. Objects
+/// in the request are registered with or translated for this proxy's
+/// connection, and every object in the reply comes back attached to it, owning
+/// its reference, so ``Parcel/Reader/readStrongBinder()`` can return it. The
+/// lower-level ``transact(code:request:flags:)`` leaves a reply's references to
+/// the caller instead.
+extension RemoteProxy: IBinder {
+
+    public func transact(code: UInt32, data: Parcel, flags: TransactionFlags) async throws -> Parcel {
+        let connection = self.connection
+        let object = self.object
+        let reply = try await connection.detached { () throws(BinderError) -> Parcel in
+            try connection.transact(with: object, code: code, request: data, flags: flags.union(.acceptFds))
+        }
+        return connection.attachObjects(toReply: reply)
     }
 }
