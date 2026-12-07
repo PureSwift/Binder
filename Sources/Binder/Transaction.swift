@@ -37,6 +37,11 @@ public extension BinderConnection {
         request: Parcel,
         flags: TransactionFlags = .acceptFds
     ) throws(BinderError) -> Parcel {
+        // Binder objects attached with appendStrongBinder are registered with
+        // or translated for this connection first, so the bytes staged below
+        // are the ones the driver should see.
+        let request = try flatten(request)
+
         // The driver reads the request through the pointers in
         // binder_transaction_data rather than from a copy, so the bytes and the
         // offsets both need addresses that stay put for the whole exchange. A
@@ -134,6 +139,18 @@ internal extension BinderConnection {
 
         var pending = commands
 
+        // Commands queued in answer to what arrives while waiting — reference
+        // acknowledgements, replies to calls made back into this process —
+        // go out with the next read. Any still queued when the wait ends are
+        // flushed here, so a driver waiting on an acknowledgement is not left
+        // hanging by an early return or a failed reply.
+        let staging = StagingArea()
+        defer {
+            if !pending.isEmpty {
+                try? send(pending)
+            }
+        }
+
         while true {
             let returned = try talkWithDriver(&pending, into: readBuffer)
             var stream = ReturnStream(bytes: returned)
@@ -161,6 +178,20 @@ internal extension BinderConnection {
                     if isOneWay {
                         return Parcel()
                     }
+
+                case .transaction, .transactionSecCtx:
+                    // A call back into this process from the one being called,
+                    // which the driver delivers to the thread waiting on the
+                    // chain rather than to a serving thread. The handler runs
+                    // here and its reply is queued ahead of the next read.
+                    pending.append(contentsOf: try self.commands(for: try action(for: element), staging: staging))
+
+                case .incRefs, .acquire, .release, .decRefs, .deadBinder, .clearDeathNotificationDone:
+                    // Sending one of this process's objects makes the driver
+                    // take references to its node and queue the news to the
+                    // sending thread — this one. It waits for the matching
+                    // acknowledgement before the reference counts move on.
+                    pending.append(contentsOf: try self.commands(for: try action(for: element), staging: staging))
 
                 case .deadReply:
                     throw BinderError.deadObject
@@ -192,7 +223,10 @@ internal extension BinderConnection {
                     // the free. Skipping it leaks the mapping one transaction
                     // at a time, until the process can no longer receive
                     // anything at all.
-                    try adoptObjectsAndFree(in: reply, buffer: data.data.ptr.buffer)
+                    pending.append(contentsOf: adoptObjectsAndFree(in: reply, buffer: data.data.ptr.buffer))
+                    let finishing = pending
+                    pending = CommandStream()
+                    try send(finishing)
                     return reply
 
                 default:
@@ -333,24 +367,19 @@ internal extension BinderConnection {
     /// One command stream, acquires ahead of the free, because the ordering is
     /// the whole point: the driver applies them in the order it consumes them,
     /// and the free is what drops the references the acquires are replacing.
+    /// Sent at once rather than batched onto the next transaction: holding it
+    /// back would keep the mapping checked out indefinitely if the caller
+    /// never transacts again.
     func adoptObjectsAndFree(
         in reply: Parcel,
         buffer pointer: binder_uintptr_t
-    ) throws(BinderError) {
+    ) -> CommandStream {
         var commands = CommandStream()
         for object in reply.objects {
             commands.append(.acquire, payload: object.handle)
         }
         commands.append(.freeBuffer, payload: pointer)
-
-        let readBuffer = UnsafeMutableBufferPointer<UInt8>.allocate(capacity: 256)
-        defer { readBuffer.deallocate() }
-        readBuffer.initialize(repeating: 0)
-
-        // Sent now rather than batched onto the next transaction: holding it
-        // back would keep the mapping checked out indefinitely if the caller
-        // never transacts again.
-        _ = try talkWithDriver(&commands, into: readBuffer)
+        return commands
     }
 }
 
@@ -359,5 +388,10 @@ internal extension CommandStream {
     /// Drop commands the driver has already consumed.
     mutating func removeFirst(_ count: Int) {
         self = CommandStream(bytes: Array(bytes.dropFirst(count)))
+    }
+
+    /// Queue another stream's commands after these.
+    mutating func append(contentsOf other: CommandStream) {
+        self = CommandStream(bytes: bytes + other.bytes)
     }
 }
