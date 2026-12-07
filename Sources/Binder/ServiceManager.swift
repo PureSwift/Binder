@@ -145,8 +145,11 @@ public extension BinderConnection {
         request.appendInterfaceToken(ServiceManager.descriptor, header: header)
         request.append(name)
         // Records the object's offset, which is what lets the driver rewrite
-        // the handle for the service manager's process.
+        // the handle for the service manager's process. libbinder reads the
+        // stability level that follows every strong binder before the next
+        // argument; a forwarded object of unknown level is marked as ours.
         request.append(object)
+        request.append(Int32(BinderStability.local.rawValue))
         request.append(allowIsolated)
         request.append(dumpPriority.rawValue)
 
@@ -177,7 +180,9 @@ public extension BinderConnection {
         request.append(name)
         // Written as BINDER_TYPE_BINDER: the driver creates the node on first
         // sight and hands the service manager a handle pointing back here.
+        // Followed by its stability level, as for any strong binder.
         request.append(object)
+        request.append(Int32(BinderStability.local.rawValue))
         request.append(allowIsolated)
         request.append(dumpPriority.rawValue)
 

@@ -92,6 +92,43 @@ until the loop starts, rather than failing. Only `transaction.senderProcessID`
 and `senderUserID` are trustworthy for a permission check — the driver fills them
 in; everything in the request parcel is whatever the caller chose to write.
 
+## Interfaces, objects and callbacks
+
+Generated AIDL interfaces work in terms of `IBinder`: an async
+`transact(code:data:flags:)` on any object, local or remote. A `RemoteProxy` is
+one, so a looked-up service can back a generated proxy directly, and a
+`BinderStub` subclass is one too.
+
+Binder objects travel in parcels as libbinder's `writeStrongBinder` writes
+them — the object, then its stability level:
+
+```swift
+request.appendStrongBinder(callback)          // any IBinder, or nil
+let binder = try reader.readStrongBinder()    // RemoteProxy, local stub, or nil
+```
+
+A connection gives each object its wire form when the parcel is sent: a
+`RemoteProxy` becomes its handle, and anything else is hosted as a
+`LocalObject` (the same one each time it is sent) whose calls are delivered to
+it. Objects arriving in a reply to a `RemoteProxy` call, or in a call delivered
+to a hosted object, come back attached to the parcel and owning their
+references. In one process, with no driver involved, the reader gets back the
+instance that was written.
+
+To publish an implementation, host it explicitly:
+
+```swift
+let service = binder.makeLocalObject(for: MyServiceStub())
+try binder.addService(named: "example", object: service)
+try binder.serve()
+```
+
+A call delivered by the driver runs with `BinderCaller.current` set to the
+caller's driver-reported pid and uid, which is what a permission check should
+use. The serving thread waits while an async implementation runs, so serve on as
+many threads as calls may overlap. A hosted implementation stays registered
+until `withdraw(_:)`.
+
 ## Death notifications
 
 The only race-free way to learn a peer has gone — a handle never becomes
@@ -113,6 +150,8 @@ try binder.cancel(watch)   // confirmed by the driver, not retired locally
 | `Parcel` | the serialised payload — read and write, with object offsets tracked |
 | `RemoteObject` / `RemoteProxy` | a handle, and an owning strong reference to one |
 | `LocalObject` | an object this process hosts for others to call |
+| `IBinder` / `BinderStub` | the interface layer generated AIDL code targets |
+| `BinderCaller` | the driver-reported caller of the call being handled |
 | `ServiceManager` | the context manager at handle 0 |
 | `DeathNotification` | a standing watch on a remote object's process |
 | `CommandStream` / `ReturnStream` | the `BC_*` / `BR_*` codec under `BINDER_WRITE_READ` |

@@ -69,11 +69,8 @@ public extension BinderConnection {
     ) throws(BinderError) {
         var commands = CommandStream()
         commands.append(command, payload: handle)
-
-        let readBuffer = UnsafeMutableBufferPointer<UInt8>.allocate(capacity: 256)
-        defer { readBuffer.deallocate() }
-        readBuffer.initialize(repeating: 0)
-
-        _ = try talkWithDriver(&commands, into: readBuffer)
+        // Write-only: reading here could hand back, and drop, work meant for
+        // whatever this thread does next.
+        try send(commands)
     }
 }
