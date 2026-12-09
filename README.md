@@ -192,6 +192,18 @@ Requires Swift 6.0+. The two tests that need `/dev/binder` skip when it is
 absent, so the suite passes on any host; the rest exercise the protocol layer
 directly.
 
+### CMake
+
+For a system image (Buildroot and the like), `CMakeLists.txt` builds Binder as
+a shared library, installed where the compiler finds its own modules. Socket
+and swift-system are the installed ones.
+
+```sh
+cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake --build build
+cmake --install build --prefix /usr
+```
+
 ## Not yet implemented
 
 - Arrays of file descriptors (`BINDER_TYPE_FDA`). Single descriptors
