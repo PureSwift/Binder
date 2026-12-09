@@ -5,7 +5,11 @@
 
 import Dispatch
 import Synchronization
+#if canImport(System) && !canImport(Darwin)
+import System
+#else
 import SystemPackage
+#endif
 import Socket
 import CBinder
 

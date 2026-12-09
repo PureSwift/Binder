@@ -3,7 +3,11 @@
 //  Binder
 //
 
+#if canImport(System) && !canImport(Darwin)
+import System
+#else
 import SystemPackage
+#endif
 
 // mmap/munmap/sysconf come from the platform C library, which is a different
 // module on each. Android is the point of this library, so its Bionic module

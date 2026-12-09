@@ -3,7 +3,11 @@
 //  Binder
 //
 
+#if canImport(System) && !canImport(Darwin)
+import System
+#else
 import SystemPackage
+#endif
 
 /// Why a binder operation did not complete.
 ///

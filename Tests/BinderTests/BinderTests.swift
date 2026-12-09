@@ -1,4 +1,8 @@
+#if canImport(System) && !canImport(Darwin)
+import System
+#else
 import SystemPackage
+#endif
 import Testing
 import CBinder
 @testable import Binder

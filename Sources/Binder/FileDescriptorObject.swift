@@ -3,7 +3,11 @@
 //  Binder
 //
 
+#if canImport(System) && !canImport(Darwin)
+import System
+#else
 import SystemPackage
+#endif
 import CBinder
 
 /// Passing an open file descriptor through a transaction.

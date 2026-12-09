@@ -5,7 +5,11 @@
 //  Created by Alsey Coleman Miller on 7/5/25.
 //
 
+#if canImport(System) && !canImport(Darwin)
+import System
+#else
 import SystemPackage
+#endif
 import Socket
 import CBinder
 

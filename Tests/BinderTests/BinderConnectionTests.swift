@@ -3,7 +3,11 @@
 //  Binder
 //
 
+#if canImport(System) && !canImport(Darwin)
+import System
+#else
 import SystemPackage
+#endif
 import Testing
 
 @testable import Binder
