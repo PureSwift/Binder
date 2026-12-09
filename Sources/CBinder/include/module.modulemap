@@ -1,0 +1,4 @@
+module CBinder {
+    header "binder.h"
+    export *
+}
