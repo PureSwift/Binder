@@ -63,7 +63,7 @@ public extension BinderConnection {
     /// registered, so this can suspend for that long.
     func service(
         named name: String,
-        header: RPCHeader = .system
+        header: RPCHeader = .local
     ) async throws(BinderError) -> RemoteProxy? {
         try await detached { () throws(BinderError) -> RemoteProxy? in
             try self.service(named: name, header: header)
@@ -73,7 +73,7 @@ public extension BinderConnection {
     /// Look up a service without waiting for it to appear.
     func checkService(
         named name: String,
-        header: RPCHeader = .system
+        header: RPCHeader = .local
     ) async throws(BinderError) -> RemoteProxy? {
         try await detached { () throws(BinderError) -> RemoteProxy? in
             try self.checkService(named: name, header: header)
@@ -83,7 +83,7 @@ public extension BinderConnection {
     /// List the names of every registered service.
     func services(
         priority: ServiceManager.DumpPriority = .all,
-        header: RPCHeader = .system
+        header: RPCHeader = .local
     ) async throws(BinderError) -> [String] {
         try await detached { () throws(BinderError) -> [String] in
             try self.services(priority: priority, header: header)
