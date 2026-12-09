@@ -70,7 +70,7 @@ public extension BinderConnection {
     /// - Returns: the service, or `nil` if it never appeared.
     func service(
         named name: String,
-        header: RPCHeader = .system
+        header: RPCHeader = .local
     ) throws(BinderError) -> RemoteProxy? {
         try lookUp(name, using: .getService, header: header)
     }
@@ -80,7 +80,7 @@ public extension BinderConnection {
     /// - Returns: the service, or `nil` if it is not currently registered.
     func checkService(
         named name: String,
-        header: RPCHeader = .system
+        header: RPCHeader = .local
     ) throws(BinderError) -> RemoteProxy? {
         try lookUp(name, using: .checkService, header: header)
     }
@@ -139,7 +139,7 @@ public extension BinderConnection {
         object: RemoteObject,
         allowIsolated: Bool = false,
         dumpPriority: ServiceManager.DumpPriority = .default,
-        header: RPCHeader = .system
+        header: RPCHeader = .local
     ) throws(BinderError) {
         var request = Parcel()
         request.appendInterfaceToken(ServiceManager.descriptor, header: header)
@@ -173,7 +173,7 @@ public extension BinderConnection {
         object: LocalObject,
         allowIsolated: Bool = false,
         dumpPriority: ServiceManager.DumpPriority = .default,
-        header: RPCHeader = .system
+        header: RPCHeader = .local
     ) throws(BinderError) {
         var request = Parcel()
         request.appendInterfaceToken(ServiceManager.descriptor, header: header)
@@ -214,7 +214,7 @@ public extension BinderConnection {
     ///   them; narrowing it silently shortens the list.
     func services(
         priority: ServiceManager.DumpPriority = .all,
-        header: RPCHeader = .system
+        header: RPCHeader = .local
     ) throws(BinderError) -> [String] {
         var request = Parcel()
         request.appendInterfaceToken(ServiceManager.descriptor, header: header)
