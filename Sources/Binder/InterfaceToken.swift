@@ -18,7 +18,8 @@
 /// naive port of libbinder's own logic fails against a real Android service.
 public enum RPCHeader: Int32, Equatable, Hashable, Sendable, CaseIterable {
 
-    /// `SYST` — the Android system image. The default, and what a container's
+    /// `SYST` — the Android system image. The default unless
+    /// ``BinderPartition/local`` is changed, and what a container's
     /// services expect.
     case system
 
@@ -34,6 +35,10 @@ public enum RPCHeader: Int32, Equatable, Hashable, Sendable, CaseIterable {
 }
 
 public extension RPCHeader {
+
+    /// The marker of the partition this process presents itself as,
+    /// ``BinderPartition/local``. The default wherever a header is taken.
+    static var local: RPCHeader { BinderPartition.local.header }
 
     /// Pack four characters the way `B_PACK_CHARS` does.
     private static func packed(_ a: UInt8, _ b: UInt8, _ c: UInt8, _ d: UInt8) -> Int32 {
@@ -88,7 +93,7 @@ public extension Parcel {
     ///     ``unsetWorkSource``.
     mutating func appendInterfaceToken(
         _ descriptor: String,
-        header: RPCHeader = .system,
+        header: RPCHeader = .local,
         strictModePolicy: Int32 = 0,
         workSource: Int32 = Parcel.unsetWorkSource
     ) {
@@ -103,7 +108,7 @@ public extension Parcel.Reader {
 
     /// Check that the request names the interface served by this endpoint.
     mutating func enforceInterface(
-        _ descriptor: String, header: RPCHeader = .system
+        _ descriptor: String, header: RPCHeader = .local
     ) throws(ParcelError) {
         let actual = try readInterfaceToken(header: header)
         guard actual?.utf16.elementsEqual(descriptor.utf16) == true else {
@@ -118,7 +123,7 @@ public extension Parcel.Reader {
     ///   marker disagrees, which means the two sides were built against
     ///   different binder configurations.
     mutating func readInterfaceToken(
-        header: RPCHeader = .system
+        header: RPCHeader = .local
     ) throws(ParcelError) -> String? {
         _ = try readInt32()                      // strict-mode policy
         _ = try readInt32()                      // work source

@@ -31,7 +31,7 @@ public extension RemoteProxy {
     func call(
         _ code: UInt32,
         interface: String,
-        header: RPCHeader = .system,
+        header: RPCHeader = .local,
         _ arguments: (inout Parcel) -> Void = { _ in }
     ) throws(BinderError) -> Parcel.Reader {
         var request = Parcel()
@@ -62,7 +62,7 @@ public extension RemoteProxy {
     func post(
         _ code: UInt32,
         interface: String,
-        header: RPCHeader = .system,
+        header: RPCHeader = .local,
         _ arguments: (inout Parcel) -> Void = { _ in }
     ) throws(BinderError) {
         var request = Parcel()
@@ -87,7 +87,7 @@ public extension RemoteProxy {
     func call(
         _ code: UInt32,
         interface: String,
-        header: RPCHeader = .system,
+        header: RPCHeader = .local,
         _ arguments: @Sendable (inout Parcel) -> Void = { _ in }
     ) async throws(BinderError) -> Parcel {
         var request = Parcel()
@@ -148,7 +148,7 @@ public extension LocalObject.Transaction {
     ///   to read arguments that are not there.
     func arguments(
         interface: String,
-        header: RPCHeader = .system
+        header: RPCHeader = .local
     ) throws(ParcelError) -> Parcel.Reader {
         var reader = request.reader()
         let descriptor = try reader.readInterfaceToken(header: header)

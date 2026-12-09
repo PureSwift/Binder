@@ -129,6 +129,24 @@ use. The serving thread waits while an async implementation runs, so serve on as
 many threads as calls may overlap. A hosted implementation stays registered
 until `withdraw(_:)`.
 
+### Vendor processes
+
+A process presents itself as part of one Android partition, and libbinder
+fixes two values from it: the marker in every interface token and the
+stability level of the objects the process hosts. The default is the system
+image (`SYST`, system stability), which is what framework services expect. A
+vendor HAL client or service on `/dev/vndbinder` must say it is a vendor
+process before its first transaction:
+
+```swift
+BinderPartition.local = .vendor   // VNDR tokens, objects marked vendor stability
+let binder = try BinderConnection(path: "/dev/vndbinder")
+```
+
+Every `header:` parameter defaults to `RPCHeader.local`, so generated proxies
+and stubs follow the setting without changes. A proxy that is sent on keeps the
+level it arrived with, whatever the setting.
+
 ## Death notifications
 
 The only race-free way to learn a peer has gone — a handle never becomes
