@@ -32,7 +32,7 @@ public extension BinderStability {
 
     /// The level this process marks the objects it hosts with.
     ///
-    /// Matches `Stability::getLocalLevel()` for a system build, which is what
-    /// framework services expect of an app's callbacks.
-    static var local: BinderStability { .system }
+    /// Matches `Stability::getLocalLevel()`: ``system`` unless
+    /// ``BinderPartition/local`` says this is a vendor process.
+    static var local: BinderStability { BinderPartition.local.stability }
 }
